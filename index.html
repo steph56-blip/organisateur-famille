@@ -1870,7 +1870,16 @@
             if (state.cloudConfig && state.cloudConfig.apiKey && state.cloudConfig.projectId) {
                 return state.cloudConfig;
             }
-            return null;
+            // 3. Configuration par défaut du projet familial organisateur-familiale
+            return {
+                apiKey: "AIzaSyBElFd7Dwv7XnJRqLb0emL4vxq5DALjorA",
+                authDomain: "organisateur-familiale.firebaseapp.com",
+                projectId: "organisateur-familiale",
+                storageBucket: "organisateur-familiale.firebasestorage.app",
+                messagingSenderId: "1003034067072",
+                appId: "1:1003034067072:web:7b306191b69ce29ceca665",
+                measurementId: "G-475M0LK8SW"
+            };
         }
 
         function updateCloudStatusBadge() {
