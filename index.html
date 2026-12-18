@@ -3785,12 +3785,33 @@
             }
             if (cfgInput && cfgInput.value.trim()) {
                 try {
-                    const parsed = JSON.parse(cfgInput.value.trim());
-                    if (parsed && typeof parsed === 'object') {
+                    let raw = cfgInput.value.trim();
+                    // Accepte "const firebaseConfig = {...};" ou un objet JS collé depuis Firebase
+                    raw = raw.replace(/^[\s\S]*?=\s*/, '').replace(/;\s*$/, '');
+                    const match = raw.match(/\{[\s\S]*\}/);
+                    if (match) raw = match[0];
+
+                    let parsed = null;
+                    try {
+                        parsed = JSON.parse(raw);
+                    } catch (_) {
+                        // Convertit clés non citées, guillemets simples et virgules finales
+                        const normalizedJson = raw
+                            .replace(/,\s*([}\]])/g, '$1')
+                            .replace(/([{,]\s*)([a-zA-Z0-9_-]+)\s*:/g, '$1"$2":')
+                            .replace(/'([^']*)'/g, '"$1"');
+                        parsed = JSON.parse(normalizedJson);
+                    }
+
+                    if (parsed && typeof parsed === 'object' && parsed.apiKey && parsed.projectId) {
                         state.cloudConfig = parsed;
+                        cfgInput.value = JSON.stringify(parsed, null, 2);
+                    } else {
+                        showToast('JSON incomplet (apiKey et projectId requis)');
+                        return;
                     }
                 } catch (err) {
-                    showToast('Clé JSON invalide');
+                    showToast('Clé JSON invalide : vérifiez les accolades et guillemets');
                     return;
                 }
             } else {
