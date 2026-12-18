@@ -72,41 +72,6 @@
             --primary-border: #ddd6fe;
         }
 
-        :root {
-            --primary: #f97316;
-            --primary-dark: #ea580c;
-            --primary-light: #fff7ed;
-            --primary-border: #fed7aa;
-            --bg-app: #f8fafc;
-            --bg-outer: #e2e8f0;
-            --surface: #ffffff;
-            --surface-alt: #f8fafc;
-            --text-main: #0f172a;
-            --text-muted: #64748b;
-            --border: #e2e8f0;
-            --input-border: #cbd5e1;
-            --shadow-soft: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
-            --radius-lg: 22px;
-            --radius-md: 16px;
-            --radius-sm: 12px;
-        }
-
-        #app-shell.dark-mode {
-            --primary: #fb923c;
-            --primary-dark: #f97316;
-            --primary-light: rgba(249, 115, 22, 0.16);
-            --primary-border: rgba(251, 146, 60, 0.35);
-            --bg-app: #0f172a;
-            --bg-outer: #020617;
-            --surface: #1e293b;
-            --surface-alt: #0f172a;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: #334155;
-            --input-border: #475569;
-            --shadow-soft: 0 8px 24px -4px rgba(0, 0, 0, 0.45);
-        }
-
         html, body {
             height: 100%;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -837,21 +802,24 @@
         /* Toast notification */
         #toast {
             position: absolute;
-            top: 70px;
+            top: 66px;
             left: 50%;
-            transform: translateX(-50%) translateY(-12px);
-            background: #0f172a;
+            transform: translateX(-50%) translateY(-10px);
+            background: rgba(15, 23, 42, 0.94);
             color: #ffffff;
             padding: 9px 16px;
             border-radius: 999px;
             font-size: 12px;
             font-weight: 700;
+            z-index: 80;
             opacity: 0;
             pointer-events: none;
             transition: opacity 0.2s ease, transform 0.2s ease;
-            z-index: 80;
             white-space: nowrap;
-            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+            max-width: 90%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.25);
         }
 
         #toast.show {
@@ -859,6 +827,26 @@
             transform: translateX(-50%) translateY(0);
         }
     </style>
+    <!-- SDK Firebase pour la synchronisation automatique en temps réel -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        window.__FW_FIREBASE__ = {
+            initializeApp,
+            getAuth,
+            signInAnonymously,
+            signInWithCustomToken,
+            getFirestore,
+            doc,
+            setDoc,
+            onSnapshot
+        };
+        if (typeof window.initFamilyWallCloudSync === 'function') {
+            window.initFamilyWallCloudSync();
+        }
+    </script>
 </head>
 <body>
     <div id="app-shell">
@@ -1863,6 +1851,148 @@
         }
 
         let state = getDefaultState();
+        let _cloudDb = null;
+        let _cloudUser = null;
+        let _cloudDocRef = null;
+        let _cloudUnsubscribe = null;
+        let _isApplyingRemote = false;
+        let _cloudSyncTimer = null;
+        let _cloudStatus = 'offline'; // 'offline' | 'connecting' | 'synced' | 'error'
+
+        function getActiveCloudConfig() {
+            // 1. Configuration fournie par l'environnement d'aperçu
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                try {
+                    return JSON.parse(__firebase_config);
+                } catch (e) {}
+            }
+            // 2. Configuration personnalisée saisie par l'utilisateur (pour GitHub Pages)
+            if (state.cloudConfig && state.cloudConfig.apiKey && state.cloudConfig.projectId) {
+                return state.cloudConfig;
+            }
+            return null;
+        }
+
+        function updateCloudStatusBadge() {
+            const sub = document.getElementById('header-subtitle');
+            if (!sub) return;
+            const now = new Date();
+            const dateStr = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+            const baseDate = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
+            if (_cloudStatus === 'synced') {
+                sub.innerHTML = `${baseDate} • <span style="color:#10b981; font-weight:700;">● Sync Live</span>`;
+            } else if (_cloudStatus === 'connecting') {
+                sub.innerHTML = `${baseDate} • <span style="color:#f59e0b; font-weight:700;">● Connexion...</span>`;
+            } else {
+                sub.textContent = baseDate;
+            }
+        }
+
+        async function initFamilyWallCloudSync() {
+            const fb = window.__FW_FIREBASE__;
+            if (!fb) return;
+            const config = getActiveCloudConfig();
+            if (!config) {
+                _cloudStatus = 'offline';
+                updateCloudStatusBadge();
+                return;
+            }
+
+            try {
+                _cloudStatus = 'connecting';
+                updateCloudStatusBadge();
+
+                if (_cloudUnsubscribe) {
+                    _cloudUnsubscribe();
+                    _cloudUnsubscribe = null;
+                }
+
+                const app = fb.initializeApp(config, 'familywall_sync_app_' + Date.now());
+                const auth = fb.getAuth(app);
+                _cloudDb = fb.getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    const cred = await fb.signInWithCustomToken(auth, __initial_auth_token);
+                    _cloudUser = cred.user;
+                } else {
+                    const cred = await fb.signInAnonymously(auth);
+                    _cloudUser = cred.user;
+                }
+
+                if (!_cloudUser) return;
+
+                const appId = typeof __app_id !== 'undefined' ? __app_id : (state.cloudRoomId || 'default-family');
+                const roomId = (state.cloudRoomId || 'famille-principale').replace(/[^a-zA-Z0-9_-]/g, '_');
+                _cloudDocRef = fb.doc(_cloudDb, 'artifacts', appId, 'public', 'data', 'family_state', roomId);
+
+                _cloudUnsubscribe = fb.onSnapshot(
+                    _cloudDocRef,
+                    (snapshot) => {
+                        _cloudStatus = 'synced';
+                        updateCloudStatusBadge();
+                        if (snapshot.exists()) {
+                            const remoteData = snapshot.data();
+                            if (remoteData && remoteData.payload) {
+                                try {
+                                    const parsed = JSON.parse(remoteData.payload);
+                                    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.members) && parsed.members.length > 0) {
+                                        _isApplyingRemote = true;
+                                        const localUser = state.currentUserId;
+                                        const localTab = state.activeTab;
+                                        const localDark = state.darkMode;
+                                        const localTheme = state.themeColor;
+                                        const localCloudCfg = state.cloudConfig;
+                                        const localRoom = state.cloudRoomId;
+
+                                        state = Object.assign(getDefaultState(), parsed, {
+                                            currentUserId: localUser,
+                                            activeTab: localTab,
+                                            darkMode: localDark,
+                                            themeColor: localTheme,
+                                            cloudConfig: localCloudCfg,
+                                            cloudRoomId: localRoom
+                                        });
+                                        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                                        render();
+                                        _isApplyingRemote = false;
+                                    }
+                                } catch (err) {
+                                    _isApplyingRemote = false;
+                                }
+                            }
+                        } else {
+                            pushStateToCloud();
+                        }
+                    },
+                    (error) => {
+                        _cloudStatus = 'error';
+                        updateCloudStatusBadge();
+                    }
+                );
+            } catch (e) {
+                _cloudStatus = 'error';
+                updateCloudStatusBadge();
+            }
+        }
+        window.initFamilyWallCloudSync = initFamilyWallCloudSync;
+
+        function pushStateToCloud() {
+            const fb = window.__FW_FIREBASE__;
+            if (!fb || !_cloudDb || !_cloudUser || !_cloudDocRef || _isApplyingRemote) return;
+            clearTimeout(_cloudSyncTimer);
+            _cloudSyncTimer = setTimeout(async () => {
+                try {
+                    const payloadObj = getSnapshotPayload();
+                    await fb.setDoc(_cloudDocRef, {
+                        payload: JSON.stringify(payloadObj),
+                        updatedAt: Date.now(),
+                        updatedBy: state.currentUserId || 'unknown'
+                    });
+                } catch (e) {
+                    // Silencieux en cas de perte réseau temporaire
+                }
+            }, 350);
+        }
 
         function loadState() {
             try {
@@ -1883,6 +2013,7 @@
             } catch (e) {
                 // Ignore les erreurs de quota
             }
+            pushStateToCloud();
         }
 
         function showToast(text) {
@@ -3022,7 +3153,10 @@
             }
             statusBox.innerHTML = `<div style="font-size:11px; color:var(--text-muted); margin-top:6px;">🌐 Recherche d’une fiche recette pour « ${escapeHtml(query)} »...</div>`;
             try {
-                const res = await fetch(`https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`);
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 3500);
+                const res = await fetch(`https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`, { signal: controller.signal });
+                clearTimeout(timer);
                 const data = await res.json();
                 if (data && Array.isArray(data.meals) && data.meals.length > 0) {
                     const m = data.meals[0];
@@ -3098,97 +3232,6 @@
             closeModal();
             render();
             showToast(`Recette « ${val} » intégrée et enregistrée !`);
-        }
-
-        async function searchRecipeOnlineApi() {
-            const titleInput = document.getElementById('meal-edit-input');
-            const statusBox = document.getElementById('online-recipe-result');
-            if (!titleInput || !statusBox) return;
-            const query = titleInput.value.trim();
-            if (!query) {
-                showToast('Saisissez d’abord un nom de plat');
-                return;
-            }
-            statusBox.innerHTML = `<div style="font-size:11px; color:var(--text-muted); margin-top:6px;">🌐 Recherche en ligne pour « ${escapeHtml(query)} »...</div>`;
-            try {
-                const res = await fetch(`https://www.themealdb.com/api/json/v1/1/search.php?s=${encodeURIComponent(query)}`);
-                const data = await res.json();
-                if (data && Array.isArray(data.meals) && data.meals.length > 0) {
-                    const m = data.meals[0];
-                    const ings = [];
-                    for (let i = 1; i <= 20; i++) {
-                        const ing = (m['strIngredient' + i] || '').trim();
-                        const meas = (m['strMeasure' + i] || '').trim();
-                        if (ing) ings.push(meas ? `${ing} (${meas})` : ing);
-                    }
-                    const ingInput = document.getElementById('meal-ingredients-input');
-                    const stepsInput = document.getElementById('meal-steps-input');
-                    if (ingInput) ingInput.value = ings.join('\n');
-                    if (stepsInput && m.strInstructions) stepsInput.value = m.strInstructions.trim();
-                    statusBox.innerHTML = `<div style="font-size:11px; color:#10b981; font-weight:700; margin-top:6px;">✅ Recette trouvée en ligne (${escapeHtml(m.strMeal)}) : ${ings.length} ingrédients chargés !</div>`;
-                } else {
-                    statusBox.innerHTML = `<div style="font-size:11px; color:var(--primary-dark); margin-top:6px;">Aucun résultat direct sur l’API — utilisez le bouton Marmiton ci-dessus.</div>`;
-                }
-            } catch (err) {
-                statusBox.innerHTML = `<div style="font-size:11px; color:var(--text-muted); margin-top:6px;">Recherche API indisponible — utilisez le bouton Marmiton.</div>`;
-            }
-        }
-
-        function saveMealEdit(e, dayIndex, slot) {
-            e.preventDefault();
-            const val = document.getElementById('meal-edit-input').value.trim();
-            const rawIngs = document.getElementById('meal-ingredients-input').value;
-            const rawSteps = document.getElementById('meal-steps-input').value;
-
-            const ingredients = rawIngs
-                .split(/\r?\n|,/)
-                .map(s => s.trim())
-                .filter(Boolean);
-
-            const steps = rawSteps
-                .split(/\r?\n/)
-                .map(s => s.trim())
-                .filter(Boolean);
-
-            const existingRecipe = findRecipeByTitle(val);
-            const shouldOpenMarmiton = val && !existingRecipe && ingredients.length === 0 && steps.length === 0;
-
-            if (val) {
-                state.meals[dayIndex][slot] = val;
-                if (slot === 'lunch') {
-                    state.meals[dayIndex].lunchIngredients = ingredients;
-                } else {
-                    state.meals[dayIndex].dinnerIngredients = ingredients;
-                }
-
-                // Enregistrer automatiquement dans le carnet personnalisé si de nouveaux détails sont fournis
-                if (ingredients.length > 0 || steps.length > 0) {
-                    if (!Array.isArray(state.customRecipes)) state.customRecipes = [];
-                    const existingIdx = state.customRecipes.findIndex(r => normalizeText(r.title) === normalizeText(val));
-                    const recipeObj = {
-                        title: val,
-                        prepTime: 'Maison',
-                        servings: `${state.members.length} pers.`,
-                        ingredients,
-                        steps
-                    };
-                    if (existingIdx >= 0) {
-                        state.customRecipes[existingIdx] = recipeObj;
-                    } else {
-                        state.customRecipes.unshift(recipeObj);
-                    }
-                }
-                saveState();
-            }
-            closeModal();
-            render();
-
-            if (shouldOpenMarmiton) {
-                window.open(`https://www.marmiton.org/recettes/recherche.aspx?aqt=${encodeURIComponent(val)}`, '_blank', 'noopener,noreferrer');
-                showToast(`« ${val} » enregistré — ouverture de Marmiton...`);
-            } else {
-                showToast('Repas et recette enregistrés !');
-            }
         }
 
         // --- VUE 5 : RADAR GPS & CARTE INTERACTIVE ---
@@ -3669,10 +3712,35 @@
 
         function openSyncModal() {
             const exportCode = encodeFamilySnapshot();
+            const currentRoom = state.cloudRoomId || 'famille-principale';
+            const currentCfgJson = state.cloudConfig ? JSON.stringify(state.cloudConfig, null, 2) : '';
+            const statusLabel = _cloudStatus === 'synced'
+                ? '🟢 Synchronisation en temps réel ACTIVE'
+                : _cloudStatus === 'connecting'
+                    ? '🟡 Connexion en cours...'
+                    : '⚪ Mode hors-ligne (non synchronisé)';
+
             openModal(`
                 <div class="modal-header">
-                    <div class="modal-title">🔄 Partage & Sauvegarde</div>
+                    <div class="modal-title">🔄 Partage & Synchro Live</div>
                     <button type="button" class="del-btn" onclick="closeModal()">✕</button>
+                </div>
+
+                <div class="member-edit-card" style="border-color:var(--primary-border); background:var(--primary-light);">
+                    <div style="font-size:13px; font-weight:800; color:var(--primary-dark); margin-bottom:4px;">☁️ Synchronisation automatique</div>
+                    <div style="font-size:12px; font-weight:700; margin-bottom:8px;">${statusLabel}</div>
+                    <div class="form-group" style="margin-bottom:8px;">
+                        <label class="form-label">Code de votre famille (identique sur tous les téléphones)</label>
+                        <input type="text" id="cloud-room-id" value="${escapeHtml(currentRoom)}" placeholder="Ex: famille-dupont">
+                    </div>
+                    <div class="form-group" style="margin-bottom:8px;">
+                        <label class="form-label">Clé de connexion cloud (JSON, uniquement pour GitHub Pages)</label>
+                        <textarea id="cloud-config-json" style="font-size:11px; min-height:70px;" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'>${escapeHtml(currentCfgJson)}</textarea>
+                    </div>
+                    <div class="grid-2">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="saveCloudSyncSettings()">💾 Activer la synchro</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="pushStateToCloud(); showToast('Données envoyées !');">⬆️ Forcer l’envoi</button>
+                    </div>
                 </div>
 
                 <div class="form-group">
@@ -3698,17 +3766,29 @@
             `);
         }
 
+        function saveCloudSyncSettings() {
+            const roomInput = document.getElementById('cloud-room-id');
+            const cfgInput = document.getElementById('cloud-config-json');
+            if (roomInput && roomInput.value.trim()) {
+                state.cloudRoomId = roomInput.value.trim();
+            }
+            if (cfgInput && cfgInput.value.trim()) {
+                try {
+                    const parsed = JSON.parse(cfgInput.value.trim());
         function copySnapshotCode() {
             const box = document.getElementById('export-snapshot-box');
-            if (!box) return;
-            box.select();
-            box.setSelectionRange(0, box.value.length);
+            const code = box ? box.value : encodeFamilySnapshot();
+            const ta = document.createElement('textarea');
+            ta.value = code;
+            document.body.appendChild(ta);
+            ta.select();
             try {
                 document.execCommand('copy');
                 showToast('Code FW1 copié !');
-            } catch (err) {
-                showToast('Sélectionnez et copiez le code manuellement');
+            } catch (e) {
+                showToast('Copiez le texte manuellement');
             }
+            document.body.removeChild(ta);
         }
 
         function shareSnapshotNative() {
@@ -3872,7 +3952,7 @@
             avatarEl.textContent = getInitial(activeUser.name);
             avatarEl.style.backgroundColor = activeUser.color;
             document.getElementById('current-user-name').textContent = activeUser.name;
-
+            updateCloudStatusBadge();
             document.querySelectorAll('.nav-btn').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
             });
@@ -3908,6 +3988,7 @@
         window.onload = function() {
             loadState();
             render();
+            initFamilyWallCloudSync();
         };
     </script>
 </body>
