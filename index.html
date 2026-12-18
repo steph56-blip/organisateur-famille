@@ -3734,6 +3734,12 @@
                 <div class="member-edit-card" style="border-color:var(--primary-border); background:var(--primary-light);">
                     <div style="font-size:13px; font-weight:800; color:var(--primary-dark); margin-bottom:4px;">☁️ Synchronisation automatique</div>
                     <div style="font-size:12px; font-weight:700; margin-bottom:8px;">${statusLabel}</div>
+                    <div style="font-size:11px; color:var(--text-muted); margin-bottom:8px; line-height:1.45;">
+                        Sur <strong>GitHub Pages</strong>, la synchro auto nécessite un espace cloud gratuit (ex. Firebase Firestore en mode test) :
+                        1) Créez un projet gratuit sur <em>console.firebase.google.com</em>,
+                        2) Activez <strong>Firestore Database</strong> + <strong>Anonymous Auth</strong>,
+                        3) Collez votre objet <code>config</code> JSON ci-dessous.
+                    </div>
                     <div class="form-group" style="margin-bottom:8px;">
                         <label class="form-label">Code de votre famille (identique sur tous les téléphones)</label>
                         <input type="text" id="cloud-room-id" value="${escapeHtml(currentRoom)}" placeholder="Ex: famille-dupont">
