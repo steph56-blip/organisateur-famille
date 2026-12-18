@@ -2474,6 +2474,7 @@
                 </div>
 
                 ${isGroceries ? `
+                    <div class="card">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
                             <div style="display:flex; gap:6px;">
                                 <button type="button" class="btn ${useLidlSort ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="toggleLidlSort()">
@@ -2487,6 +2488,10 @@
                                 <button type="button" class="link-btn" onclick="clearCheckedGroceries()">🧹 Vider les cochés</button>
                             ` : ''}
                         </div>
+                        <form class="inline-form" onsubmit="addGroceryItem(event)" style="margin-bottom:12px;">
+                            <input type="text" id="grocery-input" placeholder="Ajouter un article (ex: Fraises, Lessive...)" required>
+                            <button type="submit" class="btn btn-primary">+</button>
+                        </form>
                         ${groceriesHtml || `<p style="font-size:13px; color:var(--text-muted); text-align:center; padding:12px 0;">Votre liste de courses est vide.</p>`}
                     </div>
                 ` : `
@@ -3775,6 +3780,21 @@
             if (cfgInput && cfgInput.value.trim()) {
                 try {
                     const parsed = JSON.parse(cfgInput.value.trim());
+                    if (parsed && typeof parsed === 'object') {
+                        state.cloudConfig = parsed;
+                    }
+                } catch (err) {
+                    showToast('Clé JSON invalide');
+                    return;
+                }
+            } else {
+                state.cloudConfig = null;
+            }
+            saveState();
+            initFamilyWallCloudSync();
+            showToast('Paramètres de synchro enregistrés !');
+        }
+
         function copySnapshotCode() {
             const box = document.getElementById('export-snapshot-box');
             const code = box ? box.value : encodeFamilySnapshot();
@@ -3920,6 +3940,10 @@
             closeModal();
             render();
             showToast('Statut mis à jour');
+        }
+
+        function openQuickAddModal() {
+            openAddEventModal();
         }
 
         // --- RENDU PRINCIPAL ---
