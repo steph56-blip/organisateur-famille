@@ -1038,7 +1038,10 @@
                             } catch (e) { _isApplyingRemote = false; }
                         }
                     } else {
-                        pushStateToCloud();
+                        // Ne jamais écraser le cloud avec les données de démo si l'utilisateur n'a pas encore modifié
+                        if (state.members && state.familyName !== 'Famille Martin') {
+                            pushStateToCloud();
+                        }
                     }
                 }, () => { _cloudStatus = 'error'; updateCloudStatusBadge(); });
             } catch (e) { _cloudStatus = 'error'; updateCloudStatusBadge(); }
@@ -1062,7 +1065,8 @@
 
         function loadState() {
             try {
-                const raw = localStorage.getItem(STORAGE_KEY);
+                // Tente d'abord la clé v2, puis l'ancienne clé v1 si elle existe encore sur ce téléphone
+                const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('familywall_offline_v1');
                 if (!raw) return;
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.members) && parsed.members.length > 0) {
@@ -1758,6 +1762,7 @@
                     <div class="form-group">
                         <label class="form-label">Code famille (Synchronisation Cloud)</label>
                         <input id="prof-room-id" type="text" value="${escapeHtml(state.cloudRoomId || 'famille-principale')}" placeholder="ex: famille-martin">
+                        <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Saisissez le <strong>même code famille</strong> que précédemment pour récupérer vos données Firestore.</div>
                     </div>
                     <button type="submit" class="btn btn-primary" style="width:100%; margin-bottom:10px;">Enregistrer & Synchroniser</button>
                 </form>
@@ -1767,6 +1772,10 @@
                         <input type="checkbox" ${activeUser.gpsEnabled !== false ? 'checked' : ''} onchange="toggleMemberGpsSignal('${activeUser.id}', this.checked)">
                         <span class="gps-slider"></span>
                     </label>
+                </div>
+                <div style="padding-top:10px; border-top:1px solid var(--border); margin-top:6px;">
+                    <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">Statut Cloud : <strong>${_cloudStatus === 'synced' ? '🟢 Connecté' : (_cloudStatus === 'connecting' ? '🟡 Connexion...' : '⚪ Hors-ligne')}</strong></div>
+                    <button type="button" class="btn btn-secondary btn-sm" style="width:100%;" onclick="window.initFamilyWallCloudSync(); showToast('Reconnexion à Firebase...');">↻ Forcer la récupération depuis Firebase</button>
                 </div>
             `;
             document.getElementById('modal-backdrop').classList.add('open');
