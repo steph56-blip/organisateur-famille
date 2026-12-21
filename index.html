@@ -1129,35 +1129,49 @@
             _gpsWatchMemberId = memberId;
             showToast('Signal GPS continu activé');
 
+            const applyPosition = (pos) => {
+                const member = state.members.find(m => m.id === memberId);
+                if (!member || member.gpsEnabled === false) {
+                    stopLiveGpsWatch();
+                    return;
+                }
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                const home = state.homeCoords || { lat: 47.6761, lng: -2.9567 };
+
+                member.lat = lat;
+                member.lng = lng;
+                member.location = `GPS en direct (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+                member.distance = computeDistanceLabel(home.lat, home.lng, lat, lng);
+                member.updatedAt = 'En direct';
+                // Positionnement relatif autour du point Maison (centre de la carte)
+                const dx = (lng - home.lng) * 1800;
+                const dy = (home.lat - lat) * 1800;
+                member.x = Math.min(88, Math.max(12, Math.round(50 + dx)));
+                member.y = Math.min(82, Math.max(16, Math.round(50 + dy)));
+
+                saveState();
+                if (state.activeTab === 'locator') render();
+            };
+
+            const handleGpsError = (err) => {
+                if (err.code === 1) {
+                    showToast('Permission GPS refusée dans le navigateur');
+                } else {
+                    showToast('Signal GPS faible ou indisponible');
+                }
+            };
+
+            // Première lecture immédiate pour mettre à jour la carte sans attendre
+            navigator.geolocation.getCurrentPosition(applyPosition, handleGpsError, {
+                enableHighAccuracy: true,
+                maximumAge: 5000,
+                timeout: 10000
+            });
+
             _gpsWatchId = navigator.geolocation.watchPosition(
-                (pos) => {
-                    const member = state.members.find(m => m.id === memberId);
-                    if (!member || member.gpsEnabled === false) {
-                        stopLiveGpsWatch();
-                        return;
-                    }
-                    const lat = pos.coords.latitude;
-                    const lng = pos.coords.longitude;
-                    const home = state.homeCoords || { lat: 47.6761, lng: -2.9567 };
-
-                    member.lat = lat;
-                    member.lng = lng;
-                    member.location = `GPS en direct (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-                    member.distance = computeDistanceLabel(home.lat, home.lng, lat, lng);
-                    member.updatedAt = 'En direct';
-                    member.x = Math.min(88, Math.max(12, Math.round(((Math.abs(lng * 1000) % 76) + 12))));
-                    member.y = Math.min(82, Math.max(16, Math.round(((Math.abs(lat * 1000) % 66) + 16))));
-
-                    saveState();
-                    if (state.activeTab === 'locator') render();
-                },
-                (err) => {
-                    if (err.code === 1) {
-                        showToast('Permission GPS refusée dans le navigateur');
-                    } else {
-                        showToast('Signal GPS faible ou indisponible');
-                    }
-                },
+                applyPosition,
+                handleGpsError,
                 { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
             );
         }
@@ -1366,8 +1380,8 @@
                         <span style="font-size:11px; color:var(--text-muted);">Plus récents en haut</span>
                     </div>
                     <form class="inline-form" style="margin-bottom:10px;" onsubmit="addChatMessage(event)">
-                        <input id="chat-input" type="text" placeholder="Écrire un mot à la famille..." required>
-                        <button type="submit" class="btn btn-primary btn-sm">Envoyer</button>
+                        <input id="chat-input" type="text" placeholder="Écrire un mot à la famille..." autocomplete="off" required>
+                        <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">Envoyer</button>
                     </form>
                     <div class="chat-list">
                         ${sortedMessages.length === 0 ? `<div style="font-size:13px; color:var(--text-muted);">Aucun message pour le moment.</div>` : sortedMessages.map(msg => {
@@ -1656,44 +1670,193 @@
                 showToast(`"${name}" ajouté au dîner de ${first.day}`);
             }
         }
-        function openAddEventModal() { showToast('Ajout rapide'); }
-        function openProfileModal() { showToast(`Profil : ${getMember(state.currentUserId).name}`); }
-        function closeModal() { document.getElementById('modal-backdrop').classList.remove('open'); }
-        function handleBackdropClick(e) { if (e.target.id === 'modal-backdrop') closeModal(); }
-
-        function render() {
-            const container = document.getElementById('main-content');
-            const shell = document.getElementById('app-shell');
-            if (!container) return;
-            shell.classList.toggle('dark-mode', Boolean(state.darkMode));
-            document.getElementById('theme-toggle-icon').textContent = state.darkMode ? '☀️' : '🌙';
-            const activeUser = getMember(state.currentUserId);
-            document.getElementById('header-family-name').textContent = state.familyName;
-            document.getElementById('current-user-avatar').textContent = getInitial(activeUser.name);
-            document.getElementById('current-user-avatar').style.backgroundColor = activeUser.color;
-            document.getElementById('current-user-name').textContent = activeUser.name;
-            updateCloudStatusBadge();
-            const badgeLists = document.getElementById('badge-lists');
-            if (badgeLists) {
-                const hasPending = state.groceries.some(g => !g.checked) || state.tasks.some(t => !t.done);
-                badgeLists.style.display = hasPending ? 'block' : 'none';
-            }
-            document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === state.activeTab));
-            document.getElementById('fab-btn').style.display = state.activeTab === 'calendar' ? 'flex' : 'none';
-
-            if (state.activeTab === 'dashboard') container.innerHTML = renderDashboard();
-            else if (state.activeTab === 'calendar') container.innerHTML = renderCalendar();
-            else if (state.activeTab === 'lists') container.innerHTML = renderLists();
-            else if (state.activeTab === 'meals') container.innerHTML = renderMeals();
-            else container.innerHTML = renderLocator();
+        function openAddEventModal() {
+            const today = new Date().toISOString().split('T')[0];
+            const sheet = document.getElementById('modal-sheet');
+            sheet.innerHTML = `
+                <div class="modal-header">
+                    <div class="modal-title">📅 Nouveau rendez-vous</div>
+                    <button type="button" class="del-btn" onclick="closeModal()">✕</button>
+                </div>
+                <form onsubmit="saveNewEvent(event)">
+                    <div class="form-group">
+                        <label class="form-label">Titre</label>
+                        <input id="ev-title" type="text" placeholder="Ex: Médecin, Foot, École..." required>
+                    </div>
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label class="form-label">Date</label>
+                            <input id="ev-date" type="date" value="${today}" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Heure</label>
+                            <input id="ev-time" type="time" value="18:00">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Lieu (optionnel)</label>
+                        <input id="ev-place" type="text" placeholder="Ex: Pluneret, Stade...">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Pour qui ?</label>
+                        <select id="ev-member">
+                            <option value="all">Toute la famille</option>
+                            ${state.members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="width:100%;">Enregistrer le rendez-vous</button>
+                </form>
+            `;
+            document.getElementById('modal-backdrop').classList.add('open');
+        }
+        function saveNewEvent(e) {
+            e.preventDefault();
+            const title = (document.getElementById('ev-title').value || '').trim();
+            const date = document.getElementById('ev-date').value;
+            const time = document.getElementById('ev-time').value;
+            const place = (document.getElementById('ev-place').value || '').trim();
+            const memberId = document.getElementById('ev-member').value;
+            if (!title || !date) return;
+            state.events = state.events || [];
+            state.events.push({
+                id: 'e_' + Date.now(),
+                title,
+                date,
+                time,
+                place,
+                memberId
+            });
+            closeModal();
+            saveState();
+            render();
+            showToast('Rendez-vous ajouté !');
         }
 
-        window.onload = function() {
+        function openProfileModal() {
+            const activeUser = getMember(state.currentUserId);
+            const sheet = document.getElementById('modal-sheet');
+            sheet.innerHTML = `
+                <div class="modal-header">
+                    <div class="modal-title">👤 Profil & Famille</div>
+                    <button type="button" class="del-btn" onclick="closeModal()">✕</button>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Qui utilise ce téléphone ?</label>
+                    <div class="pills-scroll">
+                        ${state.members.map(m => `
+                            <button type="button" class="filter-pill ${m.id === state.currentUserId ? 'active' : ''}" onclick="state.currentUserId='${m.id}'; saveState(); render(); openProfileModal();">
+                                ${escapeHtml(m.name)}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+                <form onsubmit="saveProfileSettings(event)">
+                    <div class="form-group">
+                        <label class="form-label">Nom de la famille</label>
+                        <input id="prof-family-name" type="text" value="${escapeHtml(state.familyName)}" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Code famille (Synchronisation Cloud)</label>
+                        <input id="prof-room-id" type="text" value="${escapeHtml(state.cloudRoomId || 'famille-principale')}" placeholder="ex: famille-martin">
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="width:100%; margin-bottom:10px;">Enregistrer & Synchroniser</button>
+                </form>
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-top:1px solid var(--border);">
+                    <span style="font-size:13px; font-weight:700;">Signal GPS (${escapeHtml(activeUser.name)})</span>
+                    <label class="gps-switch">
+                        <input type="checkbox" ${activeUser.gpsEnabled !== false ? 'checked' : ''} onchange="toggleMemberGpsSignal('${activeUser.id}', this.checked)">
+                        <span class="gps-slider"></span>
+                    </label>
+                </div>
+            `;
+            document.getElementById('modal-backdrop').classList.add('open');
+        }
+
+        function saveProfileSettings(e) {
+            e.preventDefault();
+            const familyName = (document.getElementById('prof-family-name').value || '').trim();
+            const roomId = (document.getElementById('prof-room-id').value || '').trim();
+            if (familyName) state.familyName = familyName;
+            if (roomId) state.cloudRoomId = roomId;
+            closeModal();
+            saveState();
+            render();
+            if (typeof window.initFamilyWallCloudSync === 'function') {
+                window.initFamilyWallCloudSync();
+            }
+            showToast('Paramètres enregistrés');
+        }
+
+        function closeModal() {
+            const backdrop = document.getElementById('modal-backdrop');
+            if (backdrop) backdrop.classList.remove('open');
+        }
+
+        function handleBackdropClick(e) {
+            if (e.target && e.target.id === 'modal-backdrop') {
+                closeModal();
+            }
+        }
+
+        function render() {
+            const shell = document.getElementById('app-shell');
+            if (shell) {
+                shell.classList.toggle('dark-mode', Boolean(state.darkMode));
+            }
+            const themeIcon = document.getElementById('theme-toggle-icon');
+            if (themeIcon) {
+                themeIcon.textContent = state.darkMode ? '☀️' : '🌙';
+            }
+
+            const famNameEl = document.getElementById('header-family-name');
+            if (famNameEl) famNameEl.textContent = state.familyName || 'Famille Martin';
+
+            const activeUser = getMember(state.currentUserId);
+            const avatarEl = document.getElementById('current-user-avatar');
+            const nameEl = document.getElementById('current-user-name');
+            if (avatarEl && activeUser) {
+                avatarEl.textContent = getInitial(activeUser.name);
+                avatarEl.style.background = activeUser.color;
+            }
+            if (nameEl && activeUser) {
+                nameEl.textContent = activeUser.name;
+            }
+
+            const pendingListsCount = (state.groceries || []).filter(g => !g.checked).length + (state.tasks || []).filter(t => !t.done).length;
+            const badge = document.getElementById('badge-lists');
+            if (badge) {
+                badge.style.display = pendingListsCount > 0 ? 'block' : 'none';
+            }
+
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+            });
+
+            const main = document.getElementById('main-content');
+            if (main) {
+                switch (state.activeTab) {
+                    case 'dashboard': main.innerHTML = renderDashboard(); break;
+                    case 'calendar': main.innerHTML = renderCalendar(); break;
+                    case 'lists': main.innerHTML = renderLists(); break;
+                    case 'meals': main.innerHTML = renderMeals(); break;
+                    case 'locator':
+                    default:
+                        main.innerHTML = renderLocator();
+                        break;
+                }
+            }
+
+            updateCloudStatusBadge();
+        }
+
+        window.addEventListener('load', () => {
             loadState();
             render();
-            initFamilyWallCloudSync();
             syncMemberGpsWatcher();
-        };
+            if (window.__FW_FIREBASE__ && typeof window.initFamilyWallCloudSync === 'function') {
+                window.initFamilyWallCloudSync();
+            }
+        });
     </script>
 </body>
 </html>
