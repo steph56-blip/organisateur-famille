@@ -1983,6 +1983,16 @@
         }
 
         function render() {
+            // Mémorise le champ actif pour éviter que le clavier mobile ne se referme lors d'un re-rendu (GPS / Firebase)
+            const activeEl = document.activeElement;
+            const isTypingInput = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.id;
+            const savedFocus = isTypingInput ? {
+                id: activeEl.id,
+                value: activeEl.value,
+                start: activeEl.selectionStart,
+                end: activeEl.selectionEnd
+            } : null;
+
             const shell = document.getElementById('app-shell');
             if (shell) {
                 shell.classList.toggle('dark-mode', Boolean(state.darkMode));
@@ -2032,6 +2042,20 @@
             }
 
             updateCloudStatusBadge();
+
+            // Restaure le focus et la saisie en cours si un champ était actif
+            if (savedFocus) {
+                const newEl = document.getElementById(savedFocus.id);
+                if (newEl) {
+                    newEl.value = savedFocus.value;
+                    newEl.focus();
+                    try {
+                        if (savedFocus.start !== null && savedFocus.end !== null) {
+                            newEl.setSelectionRange(savedFocus.start, savedFocus.end);
+                        }
+                    } catch (e) {}
+                }
+            }
         }
 
         window.addEventListener('load', () => {
