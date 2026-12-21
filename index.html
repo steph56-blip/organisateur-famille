@@ -654,8 +654,8 @@
             background: var(--surface);
             border-top: 1px solid var(--border);
             display: grid;
-            grid-template-columns: repeat(5, 1fr);
-            padding: 6px 4px 10px 4px;
+            grid-template-columns: repeat(6, 1fr);
+            padding: 6px 2px 10px 2px;
             z-index: 20;
             flex-shrink: 0;
         }
@@ -889,6 +889,10 @@
             <button type="button" class="nav-btn" data-tab="meals" onclick="switchTab('meals')">
                 <span class="nav-pill">🍽️</span>
                 <span class="nav-label">Repas</span>
+            </button>
+            <button type="button" class="nav-btn" data-tab="members" onclick="switchTab('members')">
+                <span class="nav-pill">👥</span>
+                <span class="nav-label">Membres</span>
             </button>
             <button type="button" class="nav-btn" data-tab="locator" onclick="switchTab('locator')">
                 <span class="nav-pill">📡</span>
@@ -1674,6 +1678,84 @@
                 showToast(`"${name}" ajouté au dîner de ${first.day}`);
             }
         }
+
+        function renderMembers() {
+            const colors = ['#f97316', '#3b82f6', '#10b981', '#ec4899', '#8b5cf6', '#eab308', '#ef4444', '#06b6d4'];
+            return `
+                <div class="card">
+                    <div class="section-header">
+                        <div class="section-title">👥 Membres de la famille (${state.members.length})</div>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="addFamilyMember(false)">+ Ajouter</button>
+                    </div>
+                    <form onsubmit="saveMembersTab(event)">
+                        ${state.members.map((m, idx) => `
+                            <div class="member-edit-card">
+                                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span class="avatar-circle" style="background:${m.color};">${getInitial(m.name)}</span>
+                                        <strong style="font-size:13px;">Membre ${idx + 1}</strong>
+                                    </div>
+                                    ${state.members.length > 1 ? `<button type="button" class="del-btn" onclick="deleteFamilyMember('${m.id}', false)" title="Supprimer">✕</button>` : ''}
+                                </div>
+                                <div class="grid-2" style="margin-bottom:8px;">
+                                    <div>
+                                        <label class="form-label">Prénom</label>
+                                        <input type="text" class="tab-member-name" data-id="${m.id}" value="${escapeHtml(m.name)}" required>
+                                    </div>
+                                    <div>
+                                        <label class="form-label">Rôle / Âge</label>
+                                        <input type="text" class="tab-member-role" data-id="${m.id}" value="${escapeHtml(m.role || '')}" placeholder="Ex: Maman, 10 ans">
+                                    </div>
+                                </div>
+                                <div class="grid-2" style="margin-bottom:8px;">
+                                    <div>
+                                        <label class="form-label">Date de naissance</label>
+                                        <input type="date" class="tab-member-birth" data-id="${m.id}" value="${escapeHtml(m.birthdate || '')}">
+                                    </div>
+                                    <div>
+                                        <label class="form-label">Couleur</label>
+                                        <select class="tab-member-color" data-id="${m.id}">
+                                            ${colors.map(c => `<option value="${c}" ${m.color === c ? 'selected' : ''}>${c === '#f97316' ? 'Orange' : c === '#3b82f6' ? 'Bleu' : c === '#10b981' ? 'Vert' : c === '#ec4899' ? 'Rose' : c === '#8b5cf6' ? 'Violet' : c === '#eab308' ? 'Jaune' : c === '#ef4444' ? 'Rouge' : 'Cyan'}</option>`).join('')}
+                                        </select>
+                                    </div>
+                                </div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; padding-top:6px; border-top:1px solid var(--border);">
+                                    <span style="font-size:12px; color:var(--text-muted);">Signal GPS</span>
+                                    <label class="gps-switch">
+                                        <input type="checkbox" ${m.gpsEnabled !== false ? 'checked' : ''} onchange="toggleMemberGpsSignal('${m.id}', this.checked)">
+                                        <span class="gps-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        `).join('')}
+                        <button type="submit" class="btn btn-primary" style="width:100%;">💾 Enregistrer les membres</button>
+                    </form>
+                </div>
+            `;
+        }
+
+        function saveMembersTab(e) {
+            e.preventDefault();
+            document.querySelectorAll('.tab-member-name').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem && inp.value.trim()) mem.name = inp.value.trim();
+            });
+            document.querySelectorAll('.tab-member-role').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem) mem.role = inp.value.trim();
+            });
+            document.querySelectorAll('.tab-member-birth').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem) mem.birthdate = inp.value;
+            });
+            document.querySelectorAll('.tab-member-color').forEach(sel => {
+                const mem = state.members.find(m => m.id === sel.dataset.id);
+                if (mem) mem.color = sel.value;
+            });
+            saveState();
+            render();
+            showToast('Membres enregistrés et synchronisés !');
+        }
         function openAddEventModal() {
             const today = new Date().toISOString().split('T')[0];
             const sheet = document.getElementById('modal-sheet');
@@ -1739,6 +1821,7 @@
         function openProfileModal() {
             const activeUser = getMember(state.currentUserId);
             const sheet = document.getElementById('modal-sheet');
+            const colors = ['#f97316', '#3b82f6', '#10b981', '#ec4899', '#8b5cf6', '#eab308', '#ef4444', '#06b6d4'];
             sheet.innerHTML = `
                 <div class="modal-header">
                     <div class="modal-title">👤 Profil & Famille</div>
@@ -1764,6 +1847,47 @@
                         <input id="prof-room-id" type="text" value="${escapeHtml(state.cloudRoomId || 'famille-principale')}" placeholder="ex: famille-martin">
                         <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Saisissez le <strong>même code famille</strong> que précédemment pour récupérer vos données Firestore.</div>
                     </div>
+
+                    <div style="border-top:1px solid var(--border); padding-top:12px; margin-top:12px;">
+                        <div class="section-header" style="margin-bottom:8px;">
+                            <div class="form-label" style="margin:0; color:var(--text-main);">👥 Membres (Noms & Dates de naissance)</div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="addFamilyMember()">+ Ajouter</button>
+                        </div>
+                        ${state.members.map((m, idx) => `
+                            <div class="member-edit-card">
+                                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span class="avatar-circle" style="background:${m.color};">${getInitial(m.name)}</span>
+                                        <strong style="font-size:13px;">Membre ${idx + 1}</strong>
+                                    </div>
+                                    ${state.members.length > 1 ? `<button type="button" class="del-btn" onclick="deleteFamilyMember('${m.id}')" title="Supprimer">✕</button>` : ''}
+                                </div>
+                                <div class="grid-2" style="margin-bottom:8px;">
+                                    <div>
+                                        <label class="form-label">Prénom</label>
+                                        <input type="text" class="member-name-input" data-id="${m.id}" value="${escapeHtml(m.name)}" required>
+                                    </div>
+                                    <div>
+                                        <label class="form-label">Rôle / Âge</label>
+                                        <input type="text" class="member-role-input" data-id="${m.id}" value="${escapeHtml(m.role || '')}" placeholder="Ex: Maman, 10 ans">
+                                    </div>
+                                </div>
+                                <div class="grid-2">
+                                    <div>
+                                        <label class="form-label">Date de naissance</label>
+                                        <input type="date" class="member-birth-input" data-id="${m.id}" value="${escapeHtml(m.birthdate || '')}">
+                                    </div>
+                                    <div>
+                                        <label class="form-label">Couleur</label>
+                                        <select class="member-color-input" data-id="${m.id}">
+                                            ${colors.map(c => `<option value="${c}" ${m.color === c ? 'selected' : ''}>${c === '#f97316' ? 'Orange' : c === '#3b82f6' ? 'Bleu' : c === '#10b981' ? 'Vert' : c === '#ec4899' ? 'Rose' : c === '#8b5cf6' ? 'Violet' : c === '#eab308' ? 'Jaune' : c === '#ef4444' ? 'Rouge' : 'Cyan'}</option>`).join('')}
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+
                     <button type="submit" class="btn btn-primary" style="width:100%; margin-bottom:10px;">Enregistrer & Synchroniser</button>
                 </form>
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-top:1px solid var(--border);">
@@ -1781,19 +1905,70 @@
             document.getElementById('modal-backdrop').classList.add('open');
         }
 
+        function addFamilyMember(reopenModal = true) {
+            const colors = ['#f97316', '#3b82f6', '#10b981', '#ec4899', '#8b5cf6', '#eab308', '#ef4444', '#06b6d4'];
+            const newColor = colors[state.members.length % colors.length];
+            state.members.push({
+                id: 'm_' + Date.now(),
+                name: 'Nouveau',
+                role: '',
+                birthdate: '',
+                color: newColor,
+                gpsEnabled: false,
+                location: 'Signal coupé',
+                distance: 'Masqué',
+                updatedAt: 'Désactivé',
+                x: 50,
+                y: 50,
+                lat: null,
+                lng: null
+            });
+            saveState();
+            render();
+            if (reopenModal) openProfileModal();
+        }
+
+        function deleteFamilyMember(id, reopenModal = true) {
+            if (state.members.length <= 1) return;
+            state.members = state.members.filter(m => m.id !== id);
+            if (state.currentUserId === id) state.currentUserId = state.members[0].id;
+            if (state.selectedRadarMemberId === id) state.selectedRadarMemberId = state.members[0].id;
+            saveState();
+            render();
+            if (reopenModal) openProfileModal();
+        }
+
         function saveProfileSettings(e) {
             e.preventDefault();
             const familyName = (document.getElementById('prof-family-name').value || '').trim();
             const roomId = (document.getElementById('prof-room-id').value || '').trim();
             if (familyName) state.familyName = familyName;
             if (roomId) state.cloudRoomId = roomId;
+
+            document.querySelectorAll('.member-name-input').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem && inp.value.trim()) mem.name = inp.value.trim();
+            });
+            document.querySelectorAll('.member-role-input').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem) mem.role = inp.value.trim();
+            });
+            document.querySelectorAll('.member-birth-input').forEach(inp => {
+                const mem = state.members.find(m => m.id === inp.dataset.id);
+                if (mem) mem.birthdate = inp.value;
+            });
+            document.querySelectorAll('.member-color-input').forEach(sel => {
+                const mem = state.members.find(m => m.id === sel.dataset.id);
+                if (mem) mem.color = sel.value;
+            });
+
             closeModal();
             saveState();
             render();
             if (typeof window.initFamilyWallCloudSync === 'function') {
                 window.initFamilyWallCloudSync();
             }
-            showToast('Paramètres enregistrés');
+            showToast('Famille et dates de naissance enregistrées !');
         }
 
         function closeModal() {
@@ -1848,6 +2023,7 @@
                     case 'calendar': main.innerHTML = renderCalendar(); break;
                     case 'lists': main.innerHTML = renderLists(); break;
                     case 'meals': main.innerHTML = renderMeals(); break;
+                    case 'members': main.innerHTML = renderMembers(); break;
                     case 'locator':
                     default:
                         main.innerHTML = renderLocator();
