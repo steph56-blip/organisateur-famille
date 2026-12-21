@@ -8,6 +8,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="FamilyWall">
     <title>FamilyWall - Organisateur Familial</title>
+    <!-- Leaflet (vraie carte GPS OpenStreetMap) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <style>
         /* Reset & Base - 100% autonome sans CDN externe */
         *, *::before, *::after {
@@ -603,6 +606,13 @@
             background: #e6f4ea;
         }
 
+        #leaflet-radar-map {
+            width: 100%;
+            height: 245px;
+            z-index: 1;
+            background: #e2e8f0;
+        }
+
         .radar-map-box svg {
             width: 100%;
             height: 100%;
@@ -623,6 +633,8 @@
             justify-content: space-between;
             align-items: center;
             gap: 8px;
+            z-index: 500;
+            pointer-events: none;
         }
 
         /* Bouton d'action flottant '+' */
@@ -965,6 +977,7 @@
 
         let state = getDefaultState();
         let _cloudDb = null, _cloudUser = null, _cloudDocRef = null, _cloudUnsubscribe = null, _isApplyingRemote = false, _cloudSyncTimer = null, _cloudStatus = 'offline';
+        let _leafletMap = null, _leafletMarkersLayer = null;
 
         function getActiveCloudConfig() {
             if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -1257,32 +1270,7 @@
                     </div>
 
                     <div class="radar-map-box">
-                        <svg viewBox="0 0 360 220" preserveAspectRatio="xMidYMid slice">
-                            <rect width="360" height="220" fill="#e9f5ec"/>
-                            <rect x="18" y="18" width="95" height="65" rx="14" fill="#ccebd4"/>
-                            <rect x="240" y="130" width="102" height="72" rx="16" fill="#ccebd4"/>
-                            <path d="M 0 185 Q 110 165 190 195 T 360 175 L 360 220 L 0 220 Z" fill="#bae6fd"/>
-                            <path d="M 0 110 L 360 110" stroke="#ffffff" stroke-width="12"/>
-                            <path d="M 175 0 L 175 220" stroke="#ffffff" stroke-width="12"/>
-                            <rect x="155" y="96" width="38" height="26" rx="6" fill="#fed7aa" stroke="#f97316" stroke-width="1.5"/>
-                            <text x="174" y="112" font-size="8" font-weight="bold" text-anchor="middle" fill="#9a3412">MAISON</text>
-
-                            ${visibleMembers.map(m => {
-                                const cx = Math.round((m.x / 100) * 320) + 20;
-                                const cy = Math.round((m.y / 100) * 175) + 18;
-                                const isSel = m.id === selected.id;
-                                return `
-                                    <g style="cursor:pointer;" onclick="state.selectedRadarMemberId='${m.id}'; render()">
-                                        ${isSel ? `<circle cx="${cx}" cy="${cy}" r="18" fill="${m.color}" fill-opacity="0.25"/>` : ''}
-                                        <circle cx="${cx}" cy="${cy}" r="${isSel ? 13 : 11}" fill="${m.color}" stroke="#ffffff" stroke-width="2.5"/>
-                                        <text x="${cx}" y="${cy + 4}" font-size="10" font-weight="800" text-anchor="middle" fill="#ffffff">${getInitial(m.name)}</text>
-                                        <rect x="${cx - 24}" y="${cy + 14}" width="48" height="14" rx="7" fill="#0f172a" fill-opacity="0.82"/>
-                                        <text x="${cx}" y="${cy + 24}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#ffffff">${escapeHtml(m.name)}</text>
-                                    </g>
-                                `;
-                            }).join('')}
-                        </svg>
-
+                        <div id="leaflet-radar-map"></div>
                         <div class="gps-banner">
                             <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🎯 <strong>${escapeHtml(selected.name)}</strong> : ${escapeHtml(selected.gpsEnabled !== false ? selected.location : 'Signal GPS coupé')}</span>
                             <span style="flex-shrink:0;">${selected.gpsEnabled !== false && typeof selected.lat === 'number' ? `${selected.lat.toFixed(4)}, ${selected.lng.toFixed(4)}` : 'Masqué'}</span>
@@ -2043,6 +2031,10 @@
 
             updateCloudStatusBadge();
 
+            if (state.activeTab === 'locator') {
+                initOrUpdateLeafletMap();
+            }
+
             // Restaure le focus et la saisie en cours si un champ était actif
             if (savedFocus) {
                 const newEl = document.getElementById(savedFocus.id);
@@ -2056,6 +2048,71 @@
                     } catch (e) {}
                 }
             }
+        }
+
+        function initOrUpdateLeafletMap() {
+            const container = document.getElementById('leaflet-radar-map');
+            if (!container) return;
+
+            const home = state.homeCoords || { lat: 47.6761, lng: -2.9567 };
+            const selected = getMember(state.selectedRadarMemberId);
+            const centerLat = (selected && selected.gpsEnabled !== false && typeof selected.lat === 'number') ? selected.lat : home.lat;
+            const centerLng = (selected && selected.gpsEnabled !== false && typeof selected.lng === 'number') ? selected.lng : home.lng;
+
+            if (typeof L === 'undefined') {
+                container.innerHTML = `<div style="height:100%;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;font-size:12px;color:#475569;">Carte indisponible hors-ligne.<br>Position : ${centerLat.toFixed(4)}, ${centerLng.toFixed(4)}</div>`;
+                return;
+            }
+
+            if (_leafletMap) {
+                try { _leafletMap.remove(); } catch (e) {}
+                _leafletMap = null;
+            }
+
+            _leafletMap = L.map(container, { zoomControl: true, attributionControl: false }).setView([centerLat, centerLng], 13);
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                maxZoom: 19
+            }).addTo(_leafletMap);
+
+            _leafletMarkersLayer = L.layerGroup().addTo(_leafletMap);
+
+            // Marqueur Maison
+            const homeIcon = L.divIcon({
+                className: '',
+                html: `<div style="background:#f97316;color:#fff;font-size:10px;font-weight:800;padding:3px 6px;border-radius:8px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;">🏠 Maison</div>`,
+                iconSize: [60, 22],
+                iconAnchor: [30, 11]
+            });
+            L.marker([home.lat, home.lng], { icon: homeIcon }).addTo(_leafletMarkersLayer);
+
+            // Marqueurs des membres avec GPS actif
+            const visibleMembers = state.members.filter(m => m.gpsEnabled !== false && typeof m.lat === 'number' && typeof m.lng === 'number');
+            const bounds = [[home.lat, home.lng]];
+
+            visibleMembers.forEach(m => {
+                const isSel = selected && m.id === selected.id;
+                const size = isSel ? 30 : 24;
+                const icon = L.divIcon({
+                    className: '',
+                    html: `<div style="display:flex;flex-direction:column;align-items:center;">
+                        <div style="width:${size}px;height:${size}px;border-radius:50%;background:${m.color};color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);">${getInitial(m.name)}</div>
+                        <div style="background:rgba(15,23,42,0.85);color:#fff;font-size:9px;font-weight:700;padding:1px 5px;border-radius:6px;margin-top:2px;white-space:nowrap;">${escapeHtml(m.name)}</div>
+                    </div>`,
+                    iconSize: [44, 46],
+                    iconAnchor: [22, 15]
+                });
+                const marker = L.marker([m.lat, m.lng], { icon }).addTo(_leafletMarkersLayer);
+                marker.on('click', () => {
+                    state.selectedRadarMemberId = m.id;
+                    render();
+                });
+                bounds.push([m.lat, m.lng]);
+            });
+
+            if (bounds.length > 1) {
+                _leafletMap.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+            }
+            setTimeout(() => { if (_leafletMap) _leafletMap.invalidateSize(); }, 250);
         }
 
         window.addEventListener('load', () => {
